@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin</title>
+<style>body{font:16px system-ui;padding:16px}input,textarea,button{width:100%;box-sizing:border-box;font:inherit;padding:10px;margin-bottom:8px}</style>
+<h2>Premium kod yaratish</h2>
+<textarea id="k" rows="4" placeholder="Maxfiy kalit"></textarea>
+<input id="u" inputmode="numeric" placeholder="Mijoz ID raqami">
+<button onclick="make()">Kod yaratish</button>
+<textarea id="o" rows="4" readonly></textarea>
+<script>
+const $=i=>document.getElementById(i);
+try{$("k").value=localStorage.getItem("admin_key")||""}catch(e){}
+async function make(){
+  try{
+    const id=$("u").value.trim(); if(!/^\d+$/.test(id)) throw 0;
+    const key=await crypto.subtle.importKey("jwk",JSON.parse($("k").value),{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
+    const sig=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},key,new TextEncoder().encode("premium:"+id));
+    $("o").value=btoa(String.fromCharCode(...new Uint8Array(sig)));
+    localStorage.setItem("admin_key",$("k").value);
+  }catch(e){$("o").value="Kalit yoki ID noto‘g‘ri"}
+}
+</script>

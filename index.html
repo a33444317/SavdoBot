@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Do‘kon</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#f3f5f4;--card:#fff;--tx:#14211d;--ac:#136f55;--line:#d5ddda}
+.dark{--bg:#0f1614;--card:#1a2421;--tx:#e8efec;--ac:#2f9c7c;--line:#33423d}
+body{margin:0;padding:12px 12px 84px;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,sans-serif}
+button,input{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;box-sizing:border-box}
+input{width:100%;margin-bottom:8px}
+.p{background:var(--ac);color:#fff;border:0}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center;background:var(--card);border-radius:10px;padding:10px;margin-bottom:6px}
+.low{border-left:4px solid #d9534f}
+header{display:flex;justify-content:flex-end;gap:6px;margin-bottom:10px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line)}
+nav button{flex:1;border:0;border-radius:0;padding:16px 2px;font-size:14px}
+nav button.on{color:var(--ac);font-weight:700}
+#msg{color:#d9534f;min-height:1.4em}
+</style>
+</head>
+<body>
+<header><button id="lang"></button><button id="theme">◐</button></header>
+<div id="msg" role="alert"></div>
+<main id="m"></main>
+<nav id="nav"></nav>
+<script>
+const TXT={
+uz:["Sotuv","Ombor","Tarix","Qarzlar","Qidirish","Sotish","Nasiyaga","Mijoz ismi","Telefon","Nomi","Tannarx","Sotish narxi","Soni (kirim)","Saqlash / kirim","Qoldiq","Savdo","Tushgan pul","Sof foyda","dan","gacha","To‘lash","Jami","Summa","Omborda yetarli emas","Maydonlarni to‘g‘ri to‘ldiring","so‘m"],
+ru:["Продажа","Склад","История","Долги","Поиск","Продать","В долг","Имя клиента","Телефон","Название","Себестоимость","Цена продажи","Кол-во (приход)","Сохранить / приход","Остаток","Продажи","Получено","Чистая прибыль","с","по","Оплатить","Итого","Сумма","Не хватает на складе","Заполните поля правильно","сум"]};
+const tg=window.Telegram?.WebApp; tg?.ready(); tg?.expand();
+let db={goods:[],sales:[],debts:[],pays:[],lang:"uz",dark:false};
+try{db={...db,...JSON.parse(localStorage.getItem("dokon"))}}catch(e){}
+const ADMIN="imabumuslimm",PUB={"key_ops":["verify"],"ext":true,"kty":"EC","x":"ekljH2uOABj3DDUNHp5re5q3K-X4NO0UBhRFDWh2pdw","y":"e-UQdyHMzVtpbLoSW9LYOLnl9Mq2D2IAQqmjKEpzYJ8","crv":"P-256"};
+const user=tg?.initDataUnsafe?.user||{};
+let premium=(user.username||"").toLowerCase()===ADMIN;
+async function check(code){
+  try{
+    const key=await crypto.subtle.importKey("jwk",PUB,{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
+    const sig=Uint8Array.from(atob(code),c=>c.charCodeAt(0));
+    return !!user.id&&await crypto.subtle.verify({name:"ECDSA",hash:"SHA-256"},key,sig,new TextEncoder().encode("premium:"+user.id));
+  }catch(e){return false}
+}
+async function activate(){
+  const code=$("code").value.trim();
+  if(!await check(code)) return $("msg").textContent=db.lang==="uz"?"Kod noto‘g‘ri":"Неверный код";
+  db.code=code;premium=true;save();draw();
+}
+function plan(){
+  if(premium) return "<p>⭐ Premium</p>";
+  const uz=db.lang==="uz";
+  return `<p><b>Premium</b>: ${uz?"cheksiz mahsulot va nasiya. To‘lov cheki va ID raqamingizni adminga yuboring":"без лимитов. Отправьте чек и ваш ID админу"}: <a href="https://t.me/${ADMIN}">@${ADMIN}</a><br>ID: <b>${user.id||"—"}</b></p><input id="code" placeholder="${uz?"Premium kod":"Премиум код"}"><button onclick="activate()">OK</button>`;
+}
+const limit=()=>{$("msg").textContent=db.lang==="uz"?"Bepul tarif limiti tugadi. Premium oling (Tarix bo‘limi).":"Лимит бесплатного тарифа. Нужен Премиум (раздел История)."};
+let tab=0,cart={},q="",from,to;
+const day=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+from=to=day();
+const $=i=>document.getElementById(i);
+const T=i=>TXT[db.lang][i];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const money=n=>Math.round(n).toLocaleString("ru")+" "+T(25);
+const save=()=>{try{localStorage.setItem("dokon",JSON.stringify(db))}catch(e){$("msg").textContent="Xotiraga saqlanmadi!"}};
+const row=(a,b,c="")=>`<div class="row ${c}"><span>${a}</span><span>${b}</span></div>`;
+const inp=(id,ph,type="text")=>`<input id="${id}" placeholder="${T(ph)}" type="${type}" ${type==="number"?'min="0" inputmode="numeric"':""}>`;
+const total=()=>Object.entries(cart).reduce((s,[i,n])=>s+db.goods[i].price*n,0);
+function list(){
+  const items=db.goods.map((g,i)=>[g,i]).filter(([g])=>g.name.toLowerCase().startsWith(q.toLowerCase()))
+    .sort((a,b)=>a[0].name.localeCompare(b[0].name));
+  $("list").innerHTML=items.map(([g,i])=>tab===0
+    ?row(`${esc(g.name)}<br><small>${money(g.price)} | ${T(14)}: ${g.qty}</small>`,
+      `${cart[i]?`<button onclick="add(${i},-1)">−</button> ${cart[i]} `:""}<button class="p" onclick="add(${i},1)">+</button>`)
+    :row(`${esc(g.name)}<br><small>${money(g.cost)} → ${money(g.price)}</small>`,
+      `<button onclick="edit(${i})">${g.qty} ✎</button>`,g.qty<5?"low":"")).join("");
+}
+function draw(){
+  document.documentElement.classList.toggle("dark",db.dark);
+  $("lang").textContent=db.lang==="uz"?"RU":"UZ";
+  $("nav").innerHTML=[0,1,2,3].map(i=>`<button class="${tab===i?"on":""}" onclick="go(${i})">${T(i)}</button>`).join("");
+  let h="";
+  if(tab<2){
+    if(tab===1) h+=inp("n",9)+inp("c",10,"number")+inp("pr",11,"number")+inp("k",12,"number")+`<button class="p" onclick="stock()">${T(13)}</button><p></p>`;
+    h+=`<input placeholder="${T(4)}" value="${esc(q)}" oninput="q=this.value;list()"><div id="list"></div>`;
+    if(tab===0&&total()) h+=row(T(21),`<b>${money(total())}</b>`)+`<button class="p" onclick="sell(false)">${T(5)}</button><p></p>`+inp("cn",7)+inp("cp",8,"tel")+`<button onclick="sell(true)">${T(6)}</button>`;
+  } else if(tab===2){
+    const r=x=>x.date>=from&&x.date<=to, s=db.sales.filter(r);
+    const sum=(a,f)=>a.reduce((n,x)=>n+f(x),0);
+    h+=`${T(18)}<input type="date" value="${from}" onchange="from=this.value;draw()">${T(19)}<input type="date" value="${to}" onchange="to=this.value;draw()">`
+     +row(T(15),money(sum(s,x=>x.sum)))
+     +row(T(16),money(sum(s,x=>x.debt?0:x.sum)+sum(db.pays.filter(r),x=>x.sum)))
+     +row(T(17),`<b>${money(sum(s,x=>x.sum-x.cost))}</b>`)
+     +s.slice().reverse().map(x=>row(`<small>${x.date}</small><br>${esc(x.text)}`,money(x.sum))).join("")+plan();
+  } else {
+    h+=db.debts.map((d,i)=>d.left>0?row(`${esc(d.name)} <small>${esc(d.phone)}</small><br><b>${money(d.left)}</b>`,
+      `<input id="d${i}" type="number" min="1" placeholder="${T(22)}" style="width:110px"><br><button class="p" onclick="pay(${i})">${T(20)}</button>`):"").join("");
+  }
+  $("m").innerHTML=h;
+  if(tab<2) list();
+}
+const err=i=>{$("msg").textContent=T(i)};
+function go(i){tab=i;q="";$("msg").textContent="";draw()}
+function add(i,n){
+  const v=(cart[i]||0)+n;
+  if(v>db.goods[i].qty) return err(23);
+  v>0?cart[i]=v:delete cart[i]; $("msg").textContent=""; draw();
+}
+function edit(i){const g=db.goods[i];$("n").value=g.name;$("c").value=g.cost;$("pr").value=g.price;$("k").value=0;scrollTo(0,0)}
+function stock(){
+  const name=$("n").value.trim(),cost=+$("c").value,price=+$("pr").value,qty=+$("k").value;
+  if(!name||!(cost>0)||!(price>0)||!(qty>=0)) return err(24);
+  const g=db.goods.find(g=>g.name.toLowerCase()===name.toLowerCase());
+  if(!g&&!premium&&db.goods.length>=200) return limit();
+  g?Object.assign(g,{cost,price,qty:g.qty+qty}):db.goods.push({name,cost,price,qty});
+  save();go(1);
+}
+function sell(debt){
+  const sum=total(); let cost=0; const text=[];
+  const name=$("cn").value.trim(),phone=$("cp").value.trim();
+  if(debt&&(!name||!phone)) return err(24);
+  if(debt&&!premium&&db.debts.filter(d=>d.left>0).length>=100) return limit();
+  for(const [i,n] of Object.entries(cart)){const g=db.goods[i];g.qty-=n;cost+=g.cost*n;text.push(`${g.name} × ${n}`)}
+  db.sales.push({date:day(),sum,cost,debt,text:text.join(", ")});
+  if(debt) db.debts.push({name,phone,left:sum});
+  cart={};save();go(0);
+}
+function pay(i){
+  const n=+$("d"+i).value,d=db.debts[i];
+  if(!(n>0&&n<=d.left)) return err(24);
+  d.left-=n;db.pays.push({date:day(),sum:n});save();go(3);
+}
+$("lang").onclick=()=>{db.lang=db.lang==="uz"?"ru":"uz";save();draw()};
+$("theme").onclick=()=>{db.dark=!db.dark;save();draw()};
+draw();
+if(db.code) check(db.code).then(ok=>{if(ok){premium=true;draw()}});
+</script>
+</body>
+</html>
